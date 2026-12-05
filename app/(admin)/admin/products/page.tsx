@@ -323,28 +323,25 @@ export default function AdminProductsPage() {
                 <th className="px-5 py-3.5 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
                   Product
                 </th>
-                <th className="px-4 py-3.5 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
+                <th className="px-4 py-3.5 text-left text-xs font-semibold uppercase tracking-wider text-slate-500 whitespace-nowrap">
                   Category
                 </th>
-                <th className="px-4 py-3.5 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
+                <th className="px-4 py-3.5 text-left text-xs font-semibold uppercase tracking-wider text-slate-500 whitespace-nowrap">
                   Price
                 </th>
-                <th className="px-4 py-3.5 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
+                <th className="px-4 py-3.5 text-left text-xs font-semibold uppercase tracking-wider text-slate-500 whitespace-nowrap">
                   Stock
                 </th>
-                <th className="px-4 py-3.5 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
+                <th className="px-4 py-3.5 text-left text-xs font-semibold uppercase tracking-wider text-slate-500 whitespace-nowrap">
                   Status
                 </th>
-                <th className="px-4 py-3.5 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
+                <th className="px-4 py-3.5 text-left text-xs font-semibold uppercase tracking-wider text-slate-500 whitespace-nowrap">
                   Type
                 </th>
-                <th className="px-4 py-3.5 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
-                  Member Delivery
+                <th className="px-4 py-3.5 text-left text-xs font-semibold uppercase tracking-wider text-slate-500 whitespace-nowrap">
+                  Delivery
                 </th>
-                <th className="px-4 py-3.5 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
-                  Non-Member Delivery
-                </th>
-                <th className="px-4 py-3.5 text-right text-xs font-semibold uppercase tracking-wider text-slate-500">
+                <th className="sticky right-0 z-10 bg-slate-50 px-4 py-3.5 text-right text-xs font-semibold uppercase tracking-wider text-slate-500 shadow-[-8px_0_8px_-8px_rgba(15,23,42,0.12)]">
                   Actions
                 </th>
               </tr>
@@ -367,13 +364,13 @@ export default function AdminProductsPage() {
                     <td className="px-4 py-4"><Skeleton className="h-4 w-10" /></td>
                     <td className="px-4 py-4"><Skeleton className="h-5 w-20 rounded-full" /></td>
                     <td className="px-4 py-4"><Skeleton className="h-4 w-16" /></td>
-                    <td className="px-4 py-4"><Skeleton className="h-5 w-24 rounded-full" /></td>
-                    <td className="px-4 py-4 text-right"><Skeleton className="ml-auto h-8 w-20 rounded-md" /></td>
+                    <td className="px-4 py-4"><Skeleton className="h-4 w-28" /></td>
+                    <td className="sticky right-0 bg-white px-4 py-4 text-right"><Skeleton className="ml-auto h-8 w-24 rounded-md" /></td>
                   </tr>
                 ))
               ) : products.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="px-4 py-16 text-center">
+                  <td colSpan={8} className="px-4 py-16 text-center">
                     <div className="flex flex-col items-center gap-3">
                       <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-slate-100">
                         <Package className="h-8 w-8 text-slate-400" />
@@ -440,12 +437,12 @@ export default function AdminProductsPage() {
                           </div>
                         </div>
                       </td>
-                      <td className="px-4 py-3.5">
+                      <td className="px-4 py-3.5 whitespace-nowrap">
                         <span className="text-sm text-slate-600">
                           {product.category.name}
                         </span>
                       </td>
-                      <td className="px-4 py-3.5">
+                      <td className="px-4 py-3.5 whitespace-nowrap">
                         <p className="font-semibold text-slate-900 tabular-nums">
                           {currencyFormatter.format(product.basePrice)}
                         </p>
@@ -455,21 +452,21 @@ export default function AdminProductsPage() {
                           </p>
                         )}
                       </td>
-                      <td className="px-4 py-3.5">
+                      <td className="px-4 py-3.5 whitespace-nowrap">
                         {product.isPreOrder ? (
-                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded-full px-2 py-0.5">
+                          <span className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded-full px-2 py-0.5">
                             Pre-Order
                           </span>
                         ) : (
                           getStockDisplay(stock)
                         )}
                       </td>
-                      <td className="px-4 py-3.5">
+                      <td className="px-4 py-3.5 whitespace-nowrap [&>*]:whitespace-nowrap">
                         {getStatusBadge(product.isActive, stock)}
                       </td>
-                      <td className="px-4 py-3.5">
+                      <td className="px-4 py-3.5 whitespace-nowrap">
                         {product.hasVariants ? (
-                          <span className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 bg-blue-50 border border-blue-200 rounded-full px-2 py-0.5">
+                          <span className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-blue-700 bg-blue-50 border border-blue-200 rounded-full px-2 py-0.5">
                             <Layers className="h-3 w-3" />
                             {product._count.productVariants} variant{product._count.productVariants !== 1 ? "s" : ""}
                           </span>
@@ -478,29 +475,31 @@ export default function AdminProductsPage() {
                         )}
                       </td>
                       <td className="px-4 py-3.5 whitespace-nowrap">
-                        {product.memberFreeDelivery ? (
-                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-full px-2 py-0.5">
-                            Free Delivery
-                          </span>
-                        ) : typeof product.memberDeliveryCharge === "number" && product.memberDeliveryCharge >= 0 ? (
-                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 rounded-full px-2 py-0.5">
-                            ${product.memberDeliveryCharge.toFixed(2)} Fixed
-                          </span>
-                        ) : (
-                          <span className="text-xs text-slate-400">Courier Calculated</span>
-                        )}
+                        <div className="space-y-1 text-xs">
+                          <div className="flex items-center gap-2">
+                            <span className="w-[4.5rem] text-slate-400">Member</span>
+                            {product.memberFreeDelivery ? (
+                              <span className="font-semibold text-emerald-700">Free</span>
+                            ) : typeof product.memberDeliveryCharge === "number" && product.memberDeliveryCharge >= 0 ? (
+                              <span className="font-semibold text-blue-700">${product.memberDeliveryCharge.toFixed(2)} fixed</span>
+                            ) : (
+                              <span className="text-slate-400">Courier</span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span className="w-[4.5rem] text-slate-400">Non-member</span>
+                            {typeof product.nonMemberDeliveryCharge === "number" && product.nonMemberDeliveryCharge >= 0 ? (
+                              <span className="font-semibold text-blue-700">
+                                {product.nonMemberDeliveryCharge === 0 ? "Free" : `$${product.nonMemberDeliveryCharge.toFixed(2)} fixed`}
+                              </span>
+                            ) : (
+                              <span className="text-slate-400">Courier</span>
+                            )}
+                          </div>
+                        </div>
                       </td>
-                      <td className="px-4 py-3.5 whitespace-nowrap">
-                        {typeof product.nonMemberDeliveryCharge === "number" && product.nonMemberDeliveryCharge >= 0 ? (
-                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 rounded-full px-2 py-0.5">
-                            ${product.nonMemberDeliveryCharge.toFixed(2)} Fixed
-                          </span>
-                        ) : (
-                          <span className="text-xs text-slate-400">Courier Calculated</span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3.5 text-right" onClick={(e) => e.stopPropagation()}>
-                        <div className="flex items-center justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                      <td className="sticky right-0 z-10 bg-white px-4 py-3.5 text-right shadow-[-8px_0_8px_-8px_rgba(15,23,42,0.12)] group-hover:bg-slate-50 transition-colors" onClick={(e) => e.stopPropagation()}>
+                        <div className="flex items-center justify-end gap-1">
                           <Link href={`/products/${product.slug}`} target="_blank">
                             <Button variant="ghost" size="sm" className="h-8 w-8 p-0 text-slate-500 hover:text-slate-900" title="View on store">
                               <Eye className="h-4 w-4" />
