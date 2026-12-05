@@ -96,6 +96,7 @@ const createProductSchema = z.object({
   isLargeItem: z.boolean().default(false),
   memberFreeDelivery: z.boolean().optional().default(false),
   memberDeliveryCharge: z.number().nonnegative().optional().nullable(),
+  nonMemberDeliveryCharge: z.number().nonnegative().optional().nullable(),
   hasVariants: z.boolean().default(false),
   images: z.array(z.string())
     .max(MAX_IMAGES_COUNT, `Maximum ${MAX_IMAGES_COUNT} images allowed`)
@@ -239,6 +240,7 @@ export async function POST(req: Request) {
           isLargeItem: data.isLargeItem ?? false,
           memberFreeDelivery: data.memberFreeDelivery ?? false,
           memberDeliveryCharge: data.memberFreeDelivery ? null : (data.memberDeliveryCharge ?? null),
+          nonMemberDeliveryCharge: data.nonMemberDeliveryCharge ?? null,
           hasVariants: data.hasVariants,
           images: data.images,
           productLength: data.productLength ?? null,

@@ -7,15 +7,21 @@ export const ADMIN_FULFILMENT_STATUSES = [
   "DELIVERED",
 ] as const;
 
+const FULFILMENT_ORDER = ["PAID", ...ADMIN_FULFILMENT_STATUSES] as const;
+
+// The fulfilment team may skip stages (the manual shipping process does not
+// always pass through each one) but may never move an order backwards: a
+// regression would re-notify the customer with a stale status email.
+function forwardOnly(from: (typeof FULFILMENT_ORDER)[number]): readonly string[] {
+  return ADMIN_FULFILMENT_STATUSES.filter((status) => FULFILMENT_ORDER.indexOf(status) > FULFILMENT_ORDER.indexOf(from));
+}
+
 export const ORDER_TRANSITIONS: Record<string, readonly string[]> = {
   PENDING: [],
-  // The fulfilment team may update an already-paid order at the actual stage
-  // reached by the manual shipping process. Payment, cancellation and refunds
-  // remain outside this admin control.
-  PAID: ADMIN_FULFILMENT_STATUSES,
-  CONFIRMED: ADMIN_FULFILMENT_STATUSES,
-  PROCESSING: ADMIN_FULFILMENT_STATUSES,
-  SHIPPED: ADMIN_FULFILMENT_STATUSES,
-  OUT_FOR_DELIVERY: ADMIN_FULFILMENT_STATUSES,
+  PAID: forwardOnly("PAID"),
+  CONFIRMED: forwardOnly("CONFIRMED"),
+  PROCESSING: forwardOnly("PROCESSING"),
+  SHIPPED: forwardOnly("SHIPPED"),
+  OUT_FOR_DELIVERY: forwardOnly("OUT_FOR_DELIVERY"),
   DELIVERED: [], CANCELLED: [], REFUNDED: [],
 };

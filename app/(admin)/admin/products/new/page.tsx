@@ -690,6 +690,8 @@ export default function NewProductPage() {
   const [memberFreeDelivery, setMemberFreeDelivery] = useState(false);
   const [memberFixedDeliveryEnabled, setMemberFixedDeliveryEnabled] = useState(false);
   const [memberDeliveryCharge, setMemberDeliveryCharge] = useState("");
+  const [nonMemberFixedDeliveryEnabled, setNonMemberFixedDeliveryEnabled] = useState(false);
+  const [nonMemberDeliveryCharge, setNonMemberDeliveryCharge] = useState("");
   const [hasVariants, setHasVariants] = useState(false);
   const [images, setImages] = useState<string[]>([]);
 
@@ -771,6 +773,12 @@ export default function NewProductPage() {
         setMemberFreeDelivery(freeDelivery);
         setMemberFixedDeliveryEnabled(!freeDelivery && fixedCharge !== null);
         setMemberDeliveryCharge(!freeDelivery && fixedCharge !== null ? String(fixedCharge) : "");
+        const nonMemberCharge =
+          typeof p.nonMemberDeliveryCharge === "number" && Number.isFinite(p.nonMemberDeliveryCharge)
+            ? p.nonMemberDeliveryCharge
+            : null;
+        setNonMemberFixedDeliveryEnabled(nonMemberCharge !== null);
+        setNonMemberDeliveryCharge(nonMemberCharge !== null ? String(nonMemberCharge) : "");
         setHasVariants(p.hasVariants);
         setImages(p.images || []);
         setProductLength(p.productLength?.toString() || "");
@@ -1208,7 +1216,14 @@ export default function NewProductPage() {
       }
       resolvedBaseExtraPackages = parsedBaseExtra.extraPackages;
     }
-    
+    if (nonMemberFixedDeliveryEnabled) {
+      const nonMemberCharge = parseFloat(nonMemberDeliveryCharge);
+      if (nonMemberDeliveryCharge.trim() === "" || !Number.isFinite(nonMemberCharge) || nonMemberCharge < 0) {
+        toast.error("Enter a valid non-member fixed delivery charge (0 or more).");
+        return;
+      }
+    }
+
     setLoading(true);
     try {
       const productData = {
@@ -1231,6 +1246,10 @@ export default function NewProductPage() {
         memberDeliveryCharge:
           !memberFreeDelivery && memberFixedDeliveryEnabled && memberDeliveryCharge.trim() !== ""
             ? parseFloat(memberDeliveryCharge)
+            : (isEditMode ? null : undefined),
+        nonMemberDeliveryCharge:
+          nonMemberFixedDeliveryEnabled && nonMemberDeliveryCharge.trim() !== ""
+            ? parseFloat(nonMemberDeliveryCharge)
             : (isEditMode ? null : undefined),
         requiresPackaging: false,
         hasVariants,
@@ -1522,6 +1541,55 @@ export default function NewProductPage() {
                   ) : (
                     <p className="text-xs text-slate-400 pl-0.5">
                       Toggle ON to set a fixed standard delivery price for members alone.
+                    </p>
+                  )}
+                </div>
+
+                <div className="border-t border-slate-100 pt-3 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <div className="space-y-0.5">
+                      <div className="flex items-center gap-2">
+                        <Label className="font-semibold text-slate-900">Standard Fixed Delivery Charge for Non-Members</Label>
+                        <Badge variant="secondary" className="bg-amber-100 text-amber-800 border-amber-200 text-[10px]">
+                          Non-Members Only
+                        </Badge>
+                      </div>
+                      <p className="text-sm text-slate-500">
+                        When enabled, customers who are not members pay a fixed standard delivery fee instead of live courier calculations.
+                      </p>
+                    </div>
+                    <Switch
+                      checked={nonMemberFixedDeliveryEnabled}
+                      onCheckedChange={(checked) => {
+                        setNonMemberFixedDeliveryEnabled(checked);
+                        if (!checked) setNonMemberDeliveryCharge("");
+                      }}
+                    />
+                  </div>
+
+                  {nonMemberFixedDeliveryEnabled ? (
+                    <div className="pt-2 pl-1 flex items-center gap-3">
+                      <Label htmlFor="nonMemberDeliveryCharge" className="text-xs font-semibold text-slate-700 shrink-0">
+                        Fixed Delivery Charge ($ AUD) <span className="text-red-500">*</span>
+                      </Label>
+                      <div className="relative max-w-[180px]">
+                        <span className="absolute left-3 top-2 text-sm text-slate-400 font-medium">$</span>
+                        <Input
+                          id="nonMemberDeliveryCharge"
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          placeholder="25.00"
+                          value={nonMemberDeliveryCharge}
+                          onChange={(e) => setNonMemberDeliveryCharge(e.target.value)}
+                          className="pl-7 bg-white h-9 text-sm"
+                        />
+                      </div>
+                      <span className="text-xs text-slate-400">AUD charged to non-members at checkout</span>
+                    </div>
+                  ) : (
+                    <p className="text-xs text-slate-400 pl-0.5">
+                      Toggle ON to set a fixed standard delivery price for non-members.
                     </p>
                   )}
                 </div>

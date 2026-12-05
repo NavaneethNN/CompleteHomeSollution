@@ -5,6 +5,7 @@ import { hasFreshAdminSession } from "@/lib/admin-auth";
 import { processDueEmailJobs } from "@/lib/email-outbox";
 import { z } from "zod";
 import { ORDER_TRANSITIONS } from "@/lib/order-state";
+import { logAdminAction } from "@/lib/admin-audit";
 
 const updateStatusSchema = z.object({
   status: z.enum(["PENDING", "PAID", "CONFIRMED", "PROCESSING", "SHIPPED", "OUT_FOR_DELIVERY", "DELIVERED"]),
@@ -99,6 +100,15 @@ export async function PUT(req: NextRequest, { params }: Params) {
         );
       }
       return NextResponse.json({ error: "Order status or details were changed by another session. Refresh and try again." }, { status: 409 });
+    }
+
+    if (data.status !== existingOrder.status || data.trackingNumber !== undefined || data.carrier !== undefined) {
+      await logAdminAction({
+        action: "ORDER_STATUS_UPDATED",
+        entityType: "Order",
+        entityId: id,
+        details: { from: existingOrder.status, to: data.status, trackingNumber: data.trackingNumber ?? null, carrier: data.carrier ?? null },
+      });
     }
 
     // Send status update notification immediately (fits within Vercel free plan)

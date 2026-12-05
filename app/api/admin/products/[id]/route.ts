@@ -95,6 +95,7 @@ const updateProductSchema = z.object({
   isLargeItem: z.boolean().optional(),
   memberFreeDelivery: z.boolean().optional(),
   memberDeliveryCharge: z.number().nonnegative().optional().nullable(),
+  nonMemberDeliveryCharge: z.number().nonnegative().optional().nullable(),
   hasVariants: z.boolean().optional(),
   images: z.array(z.string())
     .max(MAX_IMAGES_COUNT, `Maximum ${MAX_IMAGES_COUNT} images allowed`)
@@ -240,6 +241,7 @@ export async function PUT(
       } else if (data.memberFreeDelivery === true) {
         updateData.memberDeliveryCharge = null;
       }
+      if (data.nonMemberDeliveryCharge !== undefined) updateData.nonMemberDeliveryCharge = data.nonMemberDeliveryCharge;
       if (data.hasVariants !== undefined) updateData.hasVariants = data.hasVariants;
       if (data.images !== undefined) updateData.images = data.images;
       if (data.productLength !== undefined) updateData.productLength = data.productLength;

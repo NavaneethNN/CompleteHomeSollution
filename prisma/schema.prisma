@@ -124,6 +124,7 @@ model Product {
   memberPrice  Float?
   memberFreeDelivery   Boolean @default(false) // Free delivery for members alone
   memberDeliveryCharge Float?  // Standard fixed delivery charge for members alone
+  nonMemberDeliveryCharge Float? // Standard fixed delivery charge for non-members alone
   stock        Int      @default(0) // Total stock across all variants
   sku          String   @unique // Base SKU
   images       String[] // Default product images
@@ -910,3 +911,16 @@ model PackagingPreset {
   @@index([priority])
 }
 
+
+model AdminAuditLog {
+  id         String   @id @default(cuid())
+  adminId    String?
+  action     String
+  entityType String
+  entityId   String
+  details    Json?
+  createdAt  DateTime @default(now())
+
+  @@index([entityType, entityId])
+  @@index([adminId, createdAt])
+}

@@ -341,6 +341,9 @@ export default function AdminProductsPage() {
                 <th className="px-4 py-3.5 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
                   Member Delivery
                 </th>
+                <th className="px-4 py-3.5 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  Non-Member Delivery
+                </th>
                 <th className="px-4 py-3.5 text-right text-xs font-semibold uppercase tracking-wider text-slate-500">
                   Actions
                 </th>
@@ -370,7 +373,7 @@ export default function AdminProductsPage() {
                 ))
               ) : products.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-4 py-16 text-center">
+                  <td colSpan={9} className="px-4 py-16 text-center">
                     <div className="flex flex-col items-center gap-3">
                       <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-slate-100">
                         <Package className="h-8 w-8 text-slate-400" />
@@ -482,6 +485,15 @@ export default function AdminProductsPage() {
                         ) : typeof product.memberDeliveryCharge === "number" && product.memberDeliveryCharge >= 0 ? (
                           <span className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 rounded-full px-2 py-0.5">
                             ${product.memberDeliveryCharge.toFixed(2)} Fixed
+                          </span>
+                        ) : (
+                          <span className="text-xs text-slate-400">Courier Calculated</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3.5 whitespace-nowrap">
+                        {typeof product.nonMemberDeliveryCharge === "number" && product.nonMemberDeliveryCharge >= 0 ? (
+                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 rounded-full px-2 py-0.5">
+                            ${product.nonMemberDeliveryCharge.toFixed(2)} Fixed
                           </span>
                         ) : (
                           <span className="text-xs text-slate-400">Courier Calculated</span>

@@ -123,6 +123,7 @@ const PLACEHOLDER_RATE_CODES = new Set([
   "MANUAL_DELIVERY",
   "MEMBER_FREE_DELIVERY",
   "MEMBER_FIXED_DELIVERY",
+  "NON_MEMBER_FIXED_DELIVERY",
 ]);
 
 interface CouriersPleaseApiErrorItem {

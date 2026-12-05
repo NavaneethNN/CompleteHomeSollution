@@ -376,3 +376,113 @@ test("Mixed cart for member only calculates courier rate on remaining standard i
   // Total = 24.00 (CP) + 20.00 (2 * $10 fixed) = 44.00
   assert.equal(data.rates[0].price, 44);
 });
+
+const nonMemberProduct = (id: string, overrides: Record<string, unknown>) => ({
+  id,
+  name: `Product ${id}`,
+  description: "Test",
+  isLargeItem: false,
+  memberFreeDelivery: false,
+  memberDeliveryCharge: null,
+  nonMemberDeliveryCharge: null,
+  requiresPackaging: false,
+  weight: 6,
+  length: 50,
+  width: 50,
+  height: 50,
+  extraPackages: null,
+  category: { slug: "misc", name: "Misc" },
+  productVariants: [],
+  ...overrides,
+});
+
+test("Non-member fixed delivery charge * quantity skips the courier lookup and bypasses the bulky restriction", async () => {
+  resetMocks();
+  mockSession = null;
+  mockProducts = [nonMemberProduct(PROD_FIXED, { isLargeItem: true, nonMemberDeliveryCharge: 25.5 })];
+
+  const res = await shippingRoute.POST(new NextRequest("http://localhost:3000/api/shipping/couriersplease", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ address: validAddress, items: [{ productId: PROD_FIXED, quantity: 2 }] }),
+  }));
+  assert.equal(res.status, 200);
+  const data = await res.json();
+  assert.equal(data.hasLargeItems, false);
+  assert.equal(data.rates.length, 1);
+  assert.equal(data.rates[0].serviceCode, "NON_MEMBER_FIXED_DELIVERY");
+  assert.equal(data.rates[0].price, 51);
+  assert.equal(cpCalledWithGroups, null, "CouriersPlease must not be called when every item has a fixed rate");
+});
+
+test("Non-member $0 fixed delivery is quoted as free without calling the courier", async () => {
+  resetMocks();
+  mockSession = null;
+  mockProducts = [nonMemberProduct(PROD_FIXED, { nonMemberDeliveryCharge: 0 })];
+
+  const res = await shippingRoute.POST(new NextRequest("http://localhost:3000/api/shipping/couriersplease", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ address: validAddress, items: [{ productId: PROD_FIXED, quantity: 3 }] }),
+  }));
+  const data = await res.json();
+  assert.equal(data.rates[0].serviceCode, "NON_MEMBER_FIXED_DELIVERY");
+  assert.equal(data.rates[0].price, 0);
+  assert.equal(cpCalledWithGroups, null);
+});
+
+test("Non-member mixed cart adds the fixed charge to the live courier quote for the remaining items only", async () => {
+  resetMocks();
+  mockSession = null;
+  mockCpRates = [{ serviceCode: "E33", serviceName: "Standard", price: 24 }];
+  mockProducts = [
+    nonMemberProduct(PROD_FIXED, { nonMemberDeliveryCharge: 10 }),
+    nonMemberProduct(PROD_STD, {}),
+  ];
+
+  const res = await shippingRoute.POST(new NextRequest("http://localhost:3000/api/shipping/couriersplease", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ address: validAddress, items: [{ productId: PROD_FIXED, quantity: 2 }, { productId: PROD_STD, quantity: 1 }] }),
+  }));
+  const data = await res.json();
+  assert.ok(Array.isArray(cpCalledWithGroups) && cpCalledWithGroups.length === 1, "only the standard item is quoted");
+  assert.equal(data.rates[0].price, 44); // 24.00 courier + 2 * 10.00 fixed
+});
+
+test("A member ignores the non-member fixed charge", async () => {
+  resetMocks();
+  mockSession = { user: { id: "user_mem_nm" } };
+  mockDbUser = { isMember: true, membershipExpiry: new Date(Date.now() + 86400000) };
+  mockCpRates = [{ serviceCode: "E33", serviceName: "Standard", price: 18 }];
+  mockProducts = [nonMemberProduct(PROD_FIXED, { nonMemberDeliveryCharge: 99 })];
+
+  const res = await shippingRoute.POST(new NextRequest("http://localhost:3000/api/shipping/couriersplease", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ address: validAddress, items: [{ productId: PROD_FIXED, quantity: 1 }] }),
+  }));
+  const data = await res.json();
+  assert.equal(data.rates[0].price, 18);
+  assert.notEqual(data.rates[0].serviceCode, "NON_MEMBER_FIXED_DELIVERY");
+});
+
+test("Non-member with nonMemberDeliveryCharge null or unset gets the courier quote and the courier is called", async () => {
+  for (const value of [null, undefined]) {
+    resetMocks();
+    mockSession = null;
+    mockCpRates = [{ serviceCode: "E33", serviceName: "Standard", price: 21.5 }];
+    mockProducts = [nonMemberProduct(PROD_STD, value === null ? { nonMemberDeliveryCharge: null } : { nonMemberDeliveryCharge: undefined })];
+
+    const res = await shippingRoute.POST(new NextRequest("http://localhost:3000/api/shipping/couriersplease", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ address: validAddress, items: [{ productId: PROD_STD, quantity: 1 }] }),
+    }));
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.ok(Array.isArray(cpCalledWithGroups) && cpCalledWithGroups.length === 1, "courier must be called");
+    assert.equal(data.rates[0].serviceCode, "E33");
+    assert.equal(data.rates[0].price, 21.5);
+  }
+});

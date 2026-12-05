@@ -789,7 +789,8 @@ test("PayWay post-payment OUT_OF_STOCK cancels with refund flag, releases coupon
   );
   assert.equal(res.status, 409);
   assert.equal((await res.json()).status, "out_of_stock");
-  assert.equal(orders[0].status, "CANCELLED");
+  // The post-payment refund is attempted automatically; either way it stays flagged.
+  assert.ok(["CANCELLED", "REFUNDED"].includes(orders[0].status));
   assert.equal(orders[0].refundRequested, true);
   assert.equal(couponState.usageCount, 0);
   assert.equal(userCoupons.length, 0);
@@ -1021,4 +1022,153 @@ test("Checkout session places member free delivery order at $0 shipping and memb
   assert.equal(tamperedCheckoutRes.status, 400);
   const tamperedJson = await tamperedCheckoutRes.json();
   assert.ok(tamperedJson.error.includes("Shipping cost mismatch"));
+});
+
+test("Non-member fixed delivery: quote -> checkout charges subtotal + fixed fee exactly, with matching gateway amount and no courier call", async (t) => {
+  resetState();
+  setEnv(t, onlinePayEnv);
+  userState.isMember = false;
+  userState.membershipExpiry = null as never;
+  (productState as any).memberFreeDelivery = false;
+  (productState as any).memberDeliveryCharge = null;
+  (productState as any).nonMemberDeliveryCharge = 12.5;
+
+  let gatewayBody: any = null;
+  let courierCalled = false;
+  t.mock.method(globalThis, "fetch", async (url: string | URL | Request, init?: RequestInit) => {
+    const u = String(url);
+    if (u.endsWith("/oidc/checkout-service/v2/checkout")) {
+      gatewayBody = JSON.parse(String(init?.body));
+      return Response.json({ id: "chk-nonmember-fixed", url: "https://pay.example/hpp/chk-nonmember-fixed" });
+    }
+    courierCalled = true;
+    throw new Error(`Unexpected fetch: ${u}`);
+  });
+
+  const quoteRes = await shippingRoute(
+    new NextRequest("https://shop.example/api/shipping/couriersplease", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-real-ip": "203.0.113.31" },
+      body: JSON.stringify({ address: validAddress, items: [{ productId, quantity: 2 }] }),
+    })
+  );
+  assert.equal(quoteRes.status, 200);
+  const rate = (await quoteRes.json()).rates[0];
+  assert.equal(rate.serviceCode, "NON_MEMBER_FIXED_DELIVERY");
+  assert.equal(rate.price, 25); // 2 x $12.50
+
+  const res = await checkoutRoute(
+    new NextRequest("https://shop.example/api/checkout/session", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-real-ip": "203.0.113.31" },
+      body: JSON.stringify({
+        items: [{ productId, quantity: 2 }],
+        address: validAddress,
+        shippingRateCode: rate.serviceCode,
+        shippingCost: rate.price,
+        shippingQuoteToken: rate.quoteToken,
+        idempotencyKey: "55555555-5555-4555-8555-555555555551",
+      }),
+    })
+  );
+  assert.equal(res.status, 200);
+  const order = orders[orders.length - 1];
+  assert.equal(order.shippingCost, 25);
+  assert.equal(order.shippingServiceCode, "NON_MEMBER_FIXED_DELIVERY");
+  assert.equal(order.carrier, "Fixed Rate Delivery");
+  assert.equal(Math.round(order.total * 100), Math.round((order.subtotal + 25) * 100));
+  // The hosted-checkout amount must equal the stored order total, line items included.
+  assert.equal(gatewayBody.amount, Math.round(order.total * 100));
+  assert.equal(
+    gatewayBody.line_items.reduce((sum: number, item: any) => sum + item.total_amount, 0),
+    gatewayBody.amount
+  );
+  assert.equal(courierCalled, false);
+
+  // A tampered client price is rejected server-side.
+  const tampered = await checkoutRoute(
+    new NextRequest("https://shop.example/api/checkout/session", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-real-ip": "203.0.113.32" },
+      body: JSON.stringify({
+        items: [{ productId, quantity: 2 }],
+        address: validAddress,
+        shippingRateCode: rate.serviceCode,
+        shippingCost: 0,
+        shippingQuoteToken: rate.quoteToken,
+        idempotencyKey: "55555555-5555-4555-8555-555555555552",
+      }),
+    })
+  );
+  assert.equal(tampered.status, 400);
+  assert.ok((await tampered.json()).error.includes("Shipping cost mismatch"));
+});
+
+test("No fixed rate set (null or unset): non-member still gets the live Couriers Please quote and is charged it", async (t) => {
+  for (const [label, value] of [["null", null], ["unset", undefined]] as const) {
+    resetState();
+    setEnv(t, onlinePayEnv);
+    userState.isMember = false;
+    (productState as any).memberFreeDelivery = false;
+    (productState as any).memberDeliveryCharge = null;
+    if (value === null) (productState as any).nonMemberDeliveryCharge = null;
+
+    let gatewayBody: any = null;
+    t.mock.method(globalThis, "fetch", async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url).endsWith("/oidc/checkout-service/v2/checkout")) {
+        gatewayBody = JSON.parse(String(init?.body));
+        return Response.json({ id: `chk-std-${label}`, url: `https://pay.example/hpp/chk-std-${label}` });
+      }
+      throw new Error(`Unexpected fetch: ${String(url)}`);
+    });
+
+    const quoteRes = await shippingRoute(
+      new NextRequest("https://shop.example/api/shipping/couriersplease", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-real-ip": `203.0.113.4${label === "null" ? 1 : 2}` },
+        body: JSON.stringify({ address: validAddress, items: [{ productId, quantity: 2 }] }),
+      })
+    );
+    assert.equal(quoteRes.status, 200, label);
+    const rate = (await quoteRes.json()).rates[0];
+    assert.equal(rate.serviceCode, "STANDARD", label); // the courier's own rate, not a fixed-rate code
+    assert.equal(rate.price, 15, label);
+
+    const res = await checkoutRoute(
+      new NextRequest("https://shop.example/api/checkout/session", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-real-ip": `203.0.113.4${label === "null" ? 1 : 2}` },
+        body: JSON.stringify({
+          items: [{ productId, quantity: 2 }],
+          address: validAddress,
+          shippingRateCode: rate.serviceCode,
+          shippingCost: rate.price,
+          shippingQuoteToken: rate.quoteToken,
+          idempotencyKey: `66666666-6666-4666-8666-66666666666${label === "null" ? 1 : 2}`,
+        }),
+      })
+    );
+    assert.equal(res.status, 200, label);
+    const order = orders[orders.length - 1];
+    assert.equal(order.shippingCost, 15, label);
+    assert.equal(order.shippingServiceCode, "STANDARD", label);
+    assert.equal(order.carrier, "Couriers Please", label);
+    assert.equal(gatewayBody.amount, Math.round((order.subtotal + 15) * 100), label);
+
+    // A client cannot swap in a different price for a courier-quoted rate.
+    const tampered = await checkoutRoute(
+      new NextRequest("https://shop.example/api/checkout/session", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-real-ip": `203.0.113.5${label === "null" ? 1 : 2}` },
+        body: JSON.stringify({
+          items: [{ productId, quantity: 2 }],
+          address: validAddress,
+          shippingRateCode: rate.serviceCode,
+          shippingCost: 1,
+          idempotencyKey: `77777777-7777-4777-8777-77777777777${label === "null" ? 1 : 2}`,
+        }),
+      })
+    );
+    assert.equal(tampered.status, 400, label);
+  }
 });

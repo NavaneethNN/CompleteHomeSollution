@@ -34,6 +34,7 @@ import { activateMembershipInTransaction } from "@/lib/membership";
 import { queueOrderConfirmation, queueRefundAction, processDueEmailJobs } from "@/lib/email-outbox";
 import { sendOrderConfirmationSms, sendOrderWhatsApp } from "@/lib/twilio";
 import { timingSafeEqual } from "crypto";
+import { autoRefundCancelledOrder } from "@/lib/auto-refund";
 import { releaseCouponReservationInTransaction } from "@/lib/coupon-reservation";
 
 type Params = { params: Promise<{ id: string }> };
@@ -95,7 +96,36 @@ export async function GET(req: NextRequest, { params }: Params) {
         order.status === "OUT_FOR_DELIVERY" || order.status === "DELIVERED") {
       return NextResponse.json({ status: "paid", orderId: order.id });
     }
-    if (order.status === "CANCELLED" || order.status === "REFUNDED") {
+    if (order.status === "REFUNDED") {
+      return NextResponse.json({ status: "cancelled", orderId: order.id });
+    }
+    if (order.status === "CANCELLED") {
+      // A checkout cancelled locally (timeout, customer cancel) can still be
+      // paid on the hosted page. Detect that and refund instead of keeping the money.
+      if (order.paywayTransactionId?.startsWith("ONLINEPAY:") && !order.refundRequested && !order.refundProcessing && !order.refundAmount) {
+        try {
+          const checkoutId = order.paywayTransactionId.slice("ONLINEPAY:".length);
+          const checkout = await getOnlinePayCheckout(checkoutId);
+          if (checkout.id === checkoutId && checkout.merchant_reference === order.id &&
+              checkout.amount === Math.round(order.total * 100) && onlinePayPaymentSucceeded(checkout)) {
+            const flagged = await db.$transaction(async (tx) => {
+              const changed = await tx.order.updateMany({
+                where: { id: orderId, status: "CANCELLED", refundRequested: false },
+                data: { refundRequested: true, refundReason: "Payment received after the order was cancelled; refund required" },
+              });
+              if (changed.count) await queueRefundAction(tx, orderId);
+              return changed.count > 0;
+            });
+            if (flagged) {
+              console.error(`[poll-payment] Order ${orderId} was paid after cancellation; refunding.`);
+              await autoRefundCancelledOrder(orderId);
+              await processDueEmailJobs().catch(() => {});
+            }
+          }
+        } catch (err) {
+          console.error(`[poll-payment] Late-payment check failed for cancelled order ${orderId}`, err);
+        }
+      }
       return NextResponse.json({ status: "cancelled", orderId: order.id });
     }
 
@@ -151,10 +181,12 @@ export async function GET(req: NextRequest, { params }: Params) {
 
     if (txn.status === "declined" || txn.status === "suspended" || txn.status === "voided") {
       await db.$transaction(async (tx) => {
-        await tx.order.updateMany({
+        const cancelled = await tx.order.updateMany({
           where: { id: orderId, status: "PENDING" },
           data: { status: "CANCELLED" },
         });
+        // Settled concurrently (e.g. webhook): leave coupon and raffle untouched.
+        if (!cancelled.count) return;
         if (typeof releaseCouponReservationInTransaction === "function") {
           await releaseCouponReservationInTransaction(tx, orderId);
         }
@@ -257,13 +289,17 @@ export async function GET(req: NextRequest, { params }: Params) {
               }
             }
           });
+          const refund = await autoRefundCancelledOrder(orderId);
           console.error(
-            `[poll-payment] Stock exhausted post-payment for "${productName}". ` +
-              `Order ${orderId} cancelled. PayWay txn ${txn.transactionId} needs manual refund.`
+            `[poll-payment] Stock exhausted post-payment for "${productName}". Order ${orderId} cancelled. ` +
+              `Payment ${txn.transactionId}: ${refund === "refunded" ? "automatically refunded" : "needs manual refund"}.`
           );
+          await processDueEmailJobs().catch(() => {});
           return NextResponse.json(
             {
-              error: `Sorry, "${productName}" just sold out. Please contact support for a refund.`,
+              error: refund === "refunded"
+                ? `Sorry, "${productName}" just sold out. Your payment has been refunded in full.`
+                : `Sorry, "${productName}" just sold out. Our team has been alerted and will refund you shortly.`,
               status: "out_of_stock",
             },
             { status: 409 }

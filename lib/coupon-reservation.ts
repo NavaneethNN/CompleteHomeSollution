@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
+import { canSafelyAbandonPendingOrder } from "@/lib/pending-order";
 
 export async function releaseCouponReservationInTransaction(
   tx: Prisma.TransactionClient,
@@ -44,18 +45,43 @@ export async function cleanupStalePendingCouponReservations(
       ...(couponId ? { couponId } : {}),
       ...(userId ? { userId } : {}),
     },
-    select: { id: true },
+    select: { id: true, paywayTransactionId: true },
   });
 
+  let cancelled = 0;
   for (const order of staleOrders) {
-    await db.$transaction(async (tx) => {
-      await releaseCouponReservationInTransaction(tx, order.id);
-      await tx.order.update({
-        where: { id: order.id },
+    // Never cancel an order the customer may already have paid for.
+    if (!(await canSafelyAbandonPendingOrder(order))) continue;
+    const done = await db.$transaction(async (tx) => {
+      const changed = await tx.order.updateMany({
+        where: { id: order.id, status: "PENDING" },
         data: { status: "CANCELLED" },
       });
+      if (!changed.count) return false;
+      await releaseCouponReservationInTransaction(tx, order.id);
+      return true;
     });
+    if (done) cancelled++;
   }
 
-  return staleOrders.length;
+  return cancelled;
+}
+
+/**
+ * How many times this customer has used a coupon. Accounts are counted through
+ * UserCoupon; guests (who have no account) through their non-cancelled orders
+ * for the same email address, so a per-customer limit also binds guest checkout.
+ */
+export async function countCouponUsesForCustomer(
+  client: Pick<Prisma.TransactionClient, "userCoupon" | "order">,
+  couponId: string,
+  userId?: string | null,
+  guestEmail?: string | null
+): Promise<number> {
+  if (userId) return client.userCoupon.count({ where: { userId, couponId } });
+  const email = guestEmail?.trim().toLowerCase();
+  if (!email) return 0;
+  return client.order.count({
+    where: { couponId, guestEmail: email, status: { notIn: ["CANCELLED"] } },
+  });
 }

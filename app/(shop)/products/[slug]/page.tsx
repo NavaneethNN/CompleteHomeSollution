@@ -219,6 +219,7 @@ export default async function ProductDetailPage({
               isPreOrder: product.isPreOrder ?? false,
               memberFreeDelivery: product.memberFreeDelivery ?? false,
               memberDeliveryCharge: product.memberDeliveryCharge ?? null,
+              nonMemberDeliveryCharge: product.nonMemberDeliveryCharge ?? null,
               reviewCount: product._count.reviews,
               avgRating,
             }}
@@ -226,6 +227,7 @@ export default async function ProductDetailPage({
             variants={product.productVariants}
             variantMap={product.variantMap}
             defaultVariant={defaultVariant}
+            isMember={isMember}
           />
         ) : (
           <div className="grid grid-cols-1 gap-6 sm:gap-8 lg:grid-cols-[minmax(0,1.12fr)_minmax(390px,0.88fr)] lg:items-start lg:gap-12 xl:gap-16">
@@ -291,6 +293,16 @@ export default async function ProductDetailPage({
                         <div className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-2.5 py-0.5 text-xs font-semibold text-primary border border-primary/20">
                           <Sparkles className="h-3 w-3 text-primary" />
                           ${product.memberDeliveryCharge.toFixed(2)} Delivery for Members
+                        </div>
+                      )}
+                    {!isMember &&
+                      typeof product.nonMemberDeliveryCharge === "number" &&
+                      product.nonMemberDeliveryCharge >= 0 && (
+                        <div className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-2.5 py-0.5 text-xs font-semibold text-primary border border-primary/20">
+                          <Sparkles className="h-3 w-3 text-primary" />
+                          {product.nonMemberDeliveryCharge === 0
+                            ? "Free Delivery"
+                            : `$${product.nonMemberDeliveryCharge.toFixed(2)} Delivery`}
                         </div>
                       )}
                   </div>

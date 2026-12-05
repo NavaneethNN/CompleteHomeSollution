@@ -35,6 +35,7 @@ export async function POST(req: NextRequest) {
         isLargeItem: true,
         memberFreeDelivery: true,
         memberDeliveryCharge: true,
+        nonMemberDeliveryCharge: true,
         basePrice: true,
         memberPrice: true,
         stock: true,
@@ -76,6 +77,7 @@ export async function POST(req: NextRequest) {
         isLargeItem: boolean;
         memberFreeDelivery: boolean;
         memberDeliveryCharge: number | null;
+        nonMemberDeliveryCharge: number | null;
       }
     > = {};
     const catalog: Record<
@@ -94,6 +96,7 @@ export async function POST(req: NextRequest) {
         isLargeItem: boolean;
         memberFreeDelivery: boolean;
         memberDeliveryCharge: number | null;
+        nonMemberDeliveryCharge: number | null;
       }
     > = {};
     for (const product of products) {
@@ -112,6 +115,7 @@ export async function POST(req: NextRequest) {
           isLargeItem: largeFlag,
           memberFreeDelivery: Boolean(product.memberFreeDelivery),
           memberDeliveryCharge: product.memberDeliveryCharge ?? null,
+          nonMemberDeliveryCharge: product.nonMemberDeliveryCharge ?? null,
         };
         catalog[product.id] = {
           id: product.id,
@@ -125,6 +129,7 @@ export async function POST(req: NextRequest) {
           isLargeItem: largeFlag,
           memberFreeDelivery: Boolean(product.memberFreeDelivery),
           memberDeliveryCharge: product.memberDeliveryCharge ?? null,
+          nonMemberDeliveryCharge: product.nonMemberDeliveryCharge ?? null,
         };
       }
       for (const variant of product.productVariants) {
@@ -143,6 +148,7 @@ export async function POST(req: NextRequest) {
           isLargeItem: variantLargeFlag,
           memberFreeDelivery: Boolean(product.memberFreeDelivery),
           memberDeliveryCharge: product.memberDeliveryCharge ?? null,
+          nonMemberDeliveryCharge: product.nonMemberDeliveryCharge ?? null,
         };
         catalog[variant.id] = {
           id: product.id,
@@ -158,6 +164,7 @@ export async function POST(req: NextRequest) {
           isLargeItem: variantLargeFlag,
           memberFreeDelivery: Boolean(product.memberFreeDelivery),
           memberDeliveryCharge: product.memberDeliveryCharge ?? null,
+          nonMemberDeliveryCharge: product.nonMemberDeliveryCharge ?? null,
         };
       }
     }

@@ -87,6 +87,7 @@ interface ProductDetailsClientProps {
     isPreOrder?: boolean;
     memberFreeDelivery?: boolean;
     memberDeliveryCharge?: number | null;
+    nonMemberDeliveryCharge?: number | null;
     reviewCount?: number;
     avgRating?: number | null;
   };
@@ -94,6 +95,7 @@ interface ProductDetailsClientProps {
   variants: ProductVariant[];
   variantMap: Record<string, ProductVariant>;
   defaultVariant: ProductVariant | null;
+  isMember?: boolean;
 }
 
 export function ProductDetailsClient({
@@ -102,6 +104,7 @@ export function ProductDetailsClient({
   variants,
   variantMap,
   defaultVariant,
+  isMember = false,
 }: ProductDetailsClientProps) {
   const [selectedVariant, setSelectedVariant] = useState<ProductVariant | null>(defaultVariant);
 
@@ -282,6 +285,16 @@ export function ProductDetailsClient({
                 <div className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-2.5 py-0.5 text-xs font-semibold text-primary border border-primary/20">
                   <Sparkles className="h-3 w-3 text-primary" />
                   ${product.memberDeliveryCharge.toFixed(2)} Delivery for Members
+                </div>
+              )}
+            {!isMember &&
+              typeof product.nonMemberDeliveryCharge === "number" &&
+              product.nonMemberDeliveryCharge >= 0 && (
+                <div className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-2.5 py-0.5 text-xs font-semibold text-primary border border-primary/20">
+                  <Sparkles className="h-3 w-3 text-primary" />
+                  {product.nonMemberDeliveryCharge === 0
+                    ? "Free Delivery"
+                    : `$${product.nonMemberDeliveryCharge.toFixed(2)} Delivery`}
                 </div>
               )}
           </div>

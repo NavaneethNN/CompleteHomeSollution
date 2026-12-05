@@ -17,11 +17,10 @@ import {
   resolveCourierPackageSet,
 } from "@/lib/variant-dimensions";
 import {
-  MEMBER_FREE_DELIVERY_CODE,
-  MEMBER_FIXED_DELIVERY_CODE,
   buildMemberOverriddenShipmentKey,
   memberDeliveryShipmentKey,
   partitionCartForMemberDelivery,
+  resolveOverriddenDeliveryService,
 } from "@/lib/member-delivery";
 
 const schema = z.object({
@@ -89,6 +88,7 @@ export async function POST(req: NextRequest) {
           isLargeItem: true,
           memberFreeDelivery: true,
           memberDeliveryCharge: true,
+          nonMemberDeliveryCharge: true,
           requiresPackaging: true,
           weight: true,
           length: true,
@@ -143,11 +143,10 @@ export async function POST(req: NextRequest) {
 
     if (partition.allOverridden) {
       const price = Math.round(partition.fixedDeliveryCents) / 100;
-      const isFree = partition.fixedDeliveryCents === 0;
-      const serviceCode = isFree ? MEMBER_FREE_DELIVERY_CODE : MEMBER_FIXED_DELIVERY_CODE;
-      const serviceName = isFree
-        ? "Free Delivery (Member Perk)"
-        : "Standard Delivery (Member Rate)";
+      const { serviceCode, serviceName } = resolveOverriddenDeliveryService(
+        effectiveMember,
+        partition.fixedDeliveryCents
+      );
       const tokenShipmentKey = buildMemberOverriddenShipmentKey(
         items,
         partition.fixedDeliveryCents

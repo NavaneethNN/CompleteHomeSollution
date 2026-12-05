@@ -3,6 +3,8 @@ import test from "node:test";
 import {
   MEMBER_FREE_DELIVERY_CODE,
   MEMBER_FIXED_DELIVERY_CODE,
+  NON_MEMBER_FIXED_DELIVERY_CODE,
+  resolveOverriddenDeliveryService,
   isMemberDeliveryServiceCode,
   resolveProductMemberDeliveryMode,
   partitionCartForMemberDelivery,
@@ -240,4 +242,58 @@ test("memberDeliveryShipmentKey safely differentiates standard vs member-overrid
     fixedDeliveryCents: 1500,
   });
   assert.equal(memberKey, `${baseKey}|member:1500`);
+});
+
+test("non-member fixed delivery charge applies only to non-members", () => {
+  const product = { memberFreeDelivery: false, memberDeliveryCharge: 15, nonMemberDeliveryCharge: 25.5 };
+  const unset = { memberFreeDelivery: false, memberDeliveryCharge: null, nonMemberDeliveryCharge: null };
+  const zero = { nonMemberDeliveryCharge: 0 };
+
+  assert.deepEqual(resolveProductMemberDeliveryMode(product, false), { type: "FIXED", fixedUnitCents: 2550 });
+  assert.deepEqual(resolveProductMemberDeliveryMode(product, true), { type: "FIXED", fixedUnitCents: 1500 });
+  assert.deepEqual(resolveProductMemberDeliveryMode(unset, false), { type: "STANDARD" });
+  assert.deepEqual(resolveProductMemberDeliveryMode(zero, false), { type: "FIXED", fixedUnitCents: 0 });
+  // Member-only free delivery never leaks to non-members
+  assert.deepEqual(
+    resolveProductMemberDeliveryMode({ memberFreeDelivery: true, nonMemberDeliveryCharge: null }, false),
+    { type: "STANDARD" }
+  );
+});
+
+test("partitionCartForMemberDelivery multiplies non-member fixed charge by quantity", () => {
+  const items = [
+    { productId: "p1", quantity: 2 },
+    { productId: "p2", quantity: 1 },
+  ];
+  const configs: Record<string, { nonMemberDeliveryCharge?: number | null }> = {
+    p1: { nonMemberDeliveryCharge: 12.5 },
+    p2: { nonMemberDeliveryCharge: null },
+  };
+  const nonMember = partitionCartForMemberDelivery(items, (i) => configs[i.productId], false);
+  assert.equal(nonMember.fixedDeliveryCents, 2500);
+  assert.equal(nonMember.fixedLineCount, 1);
+  assert.equal(nonMember.hasMemberDeliveryOverride, true);
+  assert.equal(nonMember.allOverridden, false);
+  assert.deepEqual(nonMember.standardItems, [items[1]]);
+
+  const allSet = partitionCartForMemberDelivery(
+    items,
+    () => ({ nonMemberDeliveryCharge: 10 }),
+    false
+  );
+  assert.equal(allSet.allOverridden, true);
+  assert.equal(allSet.fixedDeliveryCents, 3000);
+
+  // Members ignore the non-member charge entirely
+  const member = partitionCartForMemberDelivery(items, (i) => configs[i.productId], true);
+  assert.equal(member.hasMemberDeliveryOverride, false);
+  assert.equal(member.standardItems.length, 2);
+});
+
+test("resolveOverriddenDeliveryService labels non-member fixed rates separately", () => {
+  assert.equal(resolveOverriddenDeliveryService(true, 0).serviceCode, MEMBER_FREE_DELIVERY_CODE);
+  assert.equal(resolveOverriddenDeliveryService(true, 1500).serviceCode, MEMBER_FIXED_DELIVERY_CODE);
+  const nm = resolveOverriddenDeliveryService(false, 2550);
+  assert.equal(nm.serviceCode, NON_MEMBER_FIXED_DELIVERY_CODE);
+  assert.equal(isMemberDeliveryServiceCode(nm.serviceCode), true);
 });

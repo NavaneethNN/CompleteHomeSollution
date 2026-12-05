@@ -82,11 +82,13 @@ export async function POST(
           );
         }
       }
-      await db.$transaction(async (tx) => {
-        await tx.order.updateMany({
+      const cancelled = await db.$transaction(async (tx) => {
+        const changed = await tx.order.updateMany({
           where: { id: orderId, status: "PENDING" },
           data: { status: "CANCELLED", refundReason: reason || "Customer cancelled pending order" },
         });
+        // Settled concurrently: do not release the coupon or raffle of a paid order.
+        if (!changed.count) return false;
         if (typeof releaseCouponReservationInTransaction === "function") {
           await releaseCouponReservationInTransaction(tx, orderId);
         }
@@ -96,12 +98,18 @@ export async function POST(
             data: { status: "PENDING_CLAIM", orderId: null, claimedAt: null },
           });
         }
+        return true;
       });
+      if (!cancelled) {
+        return NextResponse.json({ error: "Order changed while cancelling. Refresh to see its current status.", status: "order_changed" }, { status: 409 });
+      }
       return NextResponse.json({ success: true, cancelled: true });
     }
 
-    // For non-pending orders (already paid), requesting refund requires authenticated session
-    if (!session?.user?.id || (!isAdmin && !isOwner)) {
+    // Already-paid orders: account holders (and admins) may be refunded automatically.
+    // A guest holding a valid order link may only submit a refund request for admin review.
+    const guestRequestOnly = !isAdmin && !isOwner && isGuest;
+    if (!guestRequestOnly && (!session?.user?.id || (!isAdmin && !isOwner))) {
       return NextResponse.json({ error: "Authentication required to request a refund" }, { status: 401 });
     }
 
@@ -115,14 +123,16 @@ export async function POST(
       return changed.count;
     });
 
-    if (AUTO_REFUND_STATUSES.includes(order.status) && (!order.paywayTransactionId || order.membershipAmount > 0)) {
+    // Guests, and orders with a booked courier consignment, are reviewed by an
+    // admin so the consignment can be cancelled before money is returned.
+    if (AUTO_REFUND_STATUSES.includes(order.status) && (guestRequestOnly || order.trackingNumber || !order.paywayTransactionId || order.membershipAmount > 0)) {
       await requestReview();
       await processDueEmailJobs().catch((err) => console.error("[cancel] Outbox error:", err));
       return NextResponse.json({ success: true, autoRefunded: false });
     }
     if (AUTO_REFUND_STATUSES.includes(order.status)) {
       if (order.refundAmount) return NextResponse.json({ error: "This order has a partial refund. Contact support." }, { status: 409 });
-      const resuming = order.paywayTransactionId?.startsWith("ONLINEPAY:") && order.refundProcessing && order.refundAttemptAmount === order.total && order.refundAttemptRestoreStock === true;
+      const resuming = !!order.paywayTransactionId && order.refundProcessing && order.refundAttemptAmount === order.total && order.refundAttemptRestoreStock === true;
       const claimed = resuming ? { count: 1 } : await db.order.updateMany({ where: { id: orderId, status: order.status, refundProcessing: false, refundAmount: order.refundAmount }, data: { refundProcessing: true, refundAttemptAmount: order.total, refundAttemptRestoreStock: true } });
       if (!claimed.count) return NextResponse.json({ error: "Refund is already processing. Contact support before retrying." }, { status: 409 });
       let paywayRefundId: string | null = null;

@@ -6,6 +6,7 @@ import { refundOnlinePayOrder, OnlinePayRefundError } from "@/lib/onlinepay";
 import { refundOrderMembership } from "@/lib/membership";
 import { z } from "zod";
 import { queueRefundReceipt, processDueEmailJobs } from "@/lib/email-outbox";
+import { logAdminAction } from "@/lib/admin-audit";
 
 const refundSchema = z.object({
   amount: z.number().positive().refine(value => Math.abs(value * 100 - Math.round(value * 100)) < 1e-7, "Use whole cents"),
@@ -52,7 +53,9 @@ export async function POST(
 
     const isFullRefund = Math.abs(amount + alreadyRefunded - order.total) < 0.01;
     if (restoreStock && (!isFullRefund || order.status === "CANCELLED")) return NextResponse.json({ error: "Stock can only be restored with a full refund of a fulfilled payment." }, { status: 400 });
-    const resuming = !manual && order.paywayTransactionId?.startsWith("ONLINEPAY:") && order.refundProcessing &&
+    // Provider refunds use deterministic idempotency keys (PayWay and OnlinePay),
+    // so retrying the identical refund after an unknown outcome is safe.
+    const resuming = !manual && !!order.paywayTransactionId && order.refundProcessing &&
       order.refundAttemptAmount === amount && order.refundAttemptRestoreStock === restoreStock;
     const claimed = resuming ? { count: 1 } : await db.order.updateMany({
       where: { id: orderId, status: order.status, refundProcessing: false, refundAmount: order.refundAmount },
@@ -142,6 +145,13 @@ export async function POST(
       });
       if (!committed) return NextResponse.json({ success: true, alreadyProcessed: true });
 
+      await logAdminAction({
+        action: manual ? "ORDER_REFUND_RECORDED_MANUAL" : "ORDER_REFUND",
+        entityType: "Order",
+        entityId: orderId,
+        details: { amount, restoreStock, manual, isFullRefund, paywayRefundId },
+      });
+
       await processDueEmailJobs().catch((emailErr) => {
         console.error("[admin refund] Email dispatch note:", emailErr);
       });
@@ -158,9 +168,7 @@ export async function POST(
         {
           error:
             "Payment provider refund was processed successfully but the order record could not be updated. " +
-            (order.paywayTransactionId?.startsWith("ONLINEPAY:")
-              ? "Retry the same amount and stock option to reconcile safely."
-              : "Contact support to reconcile the order record."),
+            "Retry the same amount and stock option to reconcile safely.",
           paywayRefundId,
           requiresManualDbFix: true,
         },
@@ -168,11 +176,16 @@ export async function POST(
       );
     }
 
+    // A booked consignment is not cancelled automatically: warn the admin so the
+    // parcel is not collected and delivered after the customer has been refunded.
+    const courierBooked = !!order.trackingNumber && !!order.carrier?.toLowerCase().includes("couriers please") &&
+      !["DELIVERED"].includes(order.status);
     return NextResponse.json({
       success: true,
       refundAmount: amount,
       paywayRefundId,
       manual: !paywayRefundId,
+      ...(courierBooked ? { warning: `Couriers Please consignment ${order.trackingNumber} is still booked. Cancel it in the Couriers Please portal.` } : {}),
     });
   } catch (e) {
     if (e instanceof z.ZodError) {

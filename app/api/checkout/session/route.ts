@@ -19,6 +19,9 @@ import { buildPackagedParcelGroups, FreightRequiredError, shipmentKey, type Pack
 import { consumeRateLimit, getClientIp, rateLimitResponse } from "@/lib/rate-limit";
 import { assertInventoryAvailableForPendingOrder, InventoryUnavailableError } from "@/lib/inventory-reservation";
 import { resolveMemberPrice } from "@/lib/member-price";
+import { countCouponUsesForCustomer } from "@/lib/coupon-reservation";
+import { canSafelyAbandonPendingOrder } from "@/lib/pending-order";
+import { autoRefundCancelledOrder } from "@/lib/auto-refund";
 import { checkoutTotals } from "@/lib/checkout-totals";
 import { configuredPaymentGateway } from "@/lib/payment-gateway-selection";
 import { isLargeProduct, getManualDeliveryPostcodeRate } from "@/lib/manual-delivery";
@@ -27,11 +30,10 @@ import {
   resolveCourierPackageSet,
 } from "@/lib/variant-dimensions";
 import {
-  MEMBER_FREE_DELIVERY_CODE,
-  MEMBER_FIXED_DELIVERY_CODE,
   buildMemberOverriddenShipmentKey,
   memberDeliveryShipmentKey,
   partitionCartForMemberDelivery,
+  resolveOverriddenDeliveryService,
 } from "@/lib/member-delivery";
 
 const addressSchema = z.object({
@@ -200,22 +202,26 @@ export async function POST(req: NextRequest) {
         if (raffleWinner.status === "CLAIMED" && raffleWinner.orderId) {
           const prevOrder = await db.order.findUnique({
             where: { id: raffleWinner.orderId },
-            select: { id: true, status: true, createdAt: true },
+            select: { id: true, status: true, createdAt: true, paywayTransactionId: true },
           });
           const isCancelled = prevOrder && prevOrder.status === "CANCELLED";
+          // Only abandon a pending order when the provider confirms it was not paid.
           const isAbandonedPending =
             prevOrder &&
             prevOrder.status === "PENDING" &&
-            Date.now() - prevOrder.createdAt.getTime() > 15 * 60 * 1000;
+            Date.now() - prevOrder.createdAt.getTime() > 15 * 60 * 1000 &&
+            (await canSafelyAbandonPendingOrder(prevOrder));
 
           if (isCancelled || isAbandonedPending) {
             const rwId = raffleWinner.id;
             await db.$transaction(async (tx) => {
               if (isAbandonedPending) {
-                await tx.order.update({
-                  where: { id: prevOrder.id },
+                const cancelled = await tx.order.updateMany({
+                  where: { id: prevOrder.id, status: "PENDING" },
                   data: { status: "CANCELLED" },
                 });
+                // The order was settled concurrently: keep the prize claimed.
+                if (!cancelled.count) return;
                 if (typeof tx.order?.findUnique === "function") {
                   await releaseCouponReservationInTransaction(tx, prevOrder.id);
                 }
@@ -331,10 +337,8 @@ export async function POST(req: NextRequest) {
       if (coupon.usageLimit && coupon.usageCount >= coupon.usageLimit) {
         return NextResponse.json({ error: "Coupon usage limit reached" }, { status: 400 });
       }
-      if (coupon.perUserLimit && session?.user?.id) {
-        const userUsageCount = await db.userCoupon.count({
-          where: { userId: session.user.id, couponId: coupon.id },
-        });
+      if (coupon.perUserLimit) {
+        const userUsageCount = await countCouponUsesForCustomer(db, coupon.id, session?.user?.id, input.guestEmail);
         if (userUsageCount >= coupon.perUserLimit) {
           return NextResponse.json({ error: "Coupon usage limit reached for your account" }, { status: 400 });
         }
@@ -459,8 +463,8 @@ export async function POST(req: NextRequest) {
       (item) => products.find((p) => p.id === item.productId),
       effectiveMember
     );
-    const hasFixedMemberDelivery = partition.fixedDeliveryCents > 0;
-    const freeShipping = netSubtotal >= 1200 && !hasFixedMemberDelivery;
+    const hasFixedDeliveryOverride = partition.fixedDeliveryCents > 0;
+    const freeShipping = netSubtotal >= 1200 && !hasFixedDeliveryOverride;
     let fulfillmentType = input.fulfillmentType || "DELIVERY";
     if (fulfillmentType === "DELIVERY" && input.shippingRateCode === "MANUAL_DELIVERY") {
       fulfillmentType = "MANUAL_DELIVERY";
@@ -499,8 +503,8 @@ export async function POST(req: NextRequest) {
           { status: 400 }
         );
       }
-      const isFree = expectedCents === 0;
-      const defaultServiceCode = isFree ? MEMBER_FREE_DELIVERY_CODE : MEMBER_FIXED_DELIVERY_CODE;
+      const overriddenService = resolveOverriddenDeliveryService(effectiveMember, expectedCents);
+      const defaultServiceCode = overriddenService.serviceCode;
       if (input.shippingQuoteToken) {
         const expectedPrice = expectedCents / 100;
         const validToken = verifyShippingQuoteToken({
@@ -520,7 +524,7 @@ export async function POST(req: NextRequest) {
       }
       shippingCost = expectedCents / 100;
       shippingServiceCode = input.shippingRateCode || defaultServiceCode;
-      resolvedCarrier = isFree ? "Member Free Delivery" : "Member Fixed Delivery";
+      resolvedCarrier = overriddenService.carrier;
     } else {
       // Standard Courier Delivery (evaluated strictly on non-member-overridden items)
       const hasLargeItems = partition.standardItems.some((item) => {
@@ -662,8 +666,8 @@ export async function POST(req: NextRequest) {
               (currentCoupon.usageLimit != null && currentCoupon.usageCount >= currentCoupon.usageLimit)) {
             throw new Error("COUPON_LIMIT");
           }
-          if (currentCoupon.perUserLimit != null && session?.user?.id) {
-            const uses = await tx.userCoupon.count({ where: { userId: session.user.id, couponId: coupon.id } });
+          if (currentCoupon.perUserLimit != null) {
+            const uses = await countCouponUsesForCustomer(tx, coupon.id, session?.user?.id, input.guestEmail);
             if (uses >= currentCoupon.perUserLimit) throw new Error("COUPON_USER_LIMIT");
           }
         }
@@ -700,7 +704,9 @@ export async function POST(req: NextRequest) {
         couponReserved: !!coupon,
         ...(coupon ? { coupon: { connect: { id: coupon.id } }, couponCode: coupon.code } : {}),
         items: {
-          create: pricing.lines.map((line) => {
+          // A line whose net total is not divisible by its quantity is stored as up to
+          // two rows with whole-cent unit prices, so item totals equal the order subtotal.
+          create: pricing.lines.flatMap((line) => splitLineForGateway(line).map((part) => ({ line, part }))).map(({ line, part }) => {
             const [productId, rawVariantId] = line.key.split(":");
             const variantId = rawVariantId === "base" ? null : rawVariantId;
             const isRaffleLine = line.key.endsWith(":raffle");
@@ -734,8 +740,8 @@ export async function POST(req: NextRequest) {
             return {
               productId,
               productVariantId: variantId,
-              quantity: line.quantity,
-              unitPrice: Math.round(line.netCents / line.quantity) / 100,
+              quantity: part.quantity,
+              unitPrice: part.unitPriceCents / 100,
               variantSummary,
             };
           }),
@@ -1069,13 +1075,15 @@ export async function POST(req: NextRequest) {
 
     // ── Handle PayWay transaction status ──────────────────────────────────────
     if (txn.status === "declined" || txn.status === "suspended" || txn.status === "voided") {
-      await db.order.update({ where: { id: order.id }, data: { status: "CANCELLED" } });
-      await releaseCouponReservation(order.id);
-      if (input.raffleWinnerId) {
-        await db.raffleWinner.updateMany({
-          where: { id: input.raffleWinnerId, orderId: order.id },
-          data: { status: "PENDING_CLAIM", orderId: null },
-        });
+      const cancelled = await db.order.updateMany({ where: { id: order.id, status: "PENDING" }, data: { status: "CANCELLED" } });
+      if (cancelled.count) {
+        await releaseCouponReservation(order.id);
+        if (input.raffleWinnerId) {
+          await db.raffleWinner.updateMany({
+            where: { id: input.raffleWinnerId, orderId: order.id },
+            data: { status: "PENDING_CLAIM", orderId: null },
+          });
+        }
       }
       return NextResponse.json(
         {
@@ -1192,14 +1200,18 @@ export async function POST(req: NextRequest) {
             }
           }
         });
+        const refund = await autoRefundCancelledOrder(order.id);
         console.error(
-          `[checkout] Stock exhausted post-payment for "${productName}". ` +
-            `Order ${order.id} cancelled. PayWay txn ${txn.transactionId} needs manual refund.`
+          `[checkout] Stock exhausted post-payment for "${productName}". Order ${order.id} cancelled. ` +
+            `PayWay txn ${txn.transactionId}: ${refund === "refunded" ? "automatically refunded" : "needs manual refund"}.`
         );
+        await processDueEmailJobs().catch(() => {});
         // Return a specific error so the client can show a meaningful message
         return NextResponse.json(
           {
-            error: `Sorry, "${productName}" just sold out. Payment was approved; please contact support for a refund.`,
+            error: refund === "refunded"
+              ? `Sorry, "${productName}" just sold out. Your payment has been refunded in full.`
+              : `Sorry, "${productName}" just sold out. Payment was approved; our team has been alerted and will refund you shortly.`,
             status: "out_of_stock",
           },
           { status: 409 }

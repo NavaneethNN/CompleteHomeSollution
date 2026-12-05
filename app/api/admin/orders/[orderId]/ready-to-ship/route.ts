@@ -243,6 +243,13 @@ export async function POST(req: NextRequest, { params }: Context) {
       return NextResponse.json({ error: "Order is missing shipping delivery address" }, { status: 400 });
     }
 
+    if (order.refundRequested || order.refundProcessing) {
+      return NextResponse.json(
+        { error: `Cannot dispatch while a refund is ${order.refundProcessing ? "processing" : "requested"}. Resolve the refund first.` },
+        { status: 409 }
+      );
+    }
+
     if (order.fulfillmentType === "STORE_PICKUP" || order.fulfillmentType === "MANUAL_DELIVERY") {
       return NextResponse.json(
         { error: `Cannot book courier consignment for a ${order.fulfillmentType === "STORE_PICKUP" ? "Store Pickup" : "Manual Local Delivery"} order.` },

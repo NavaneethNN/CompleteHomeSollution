@@ -212,6 +212,7 @@ export function CheckoutForm({ savedAddresses, addressesError: _addressesError, 
         isLargeItem?: boolean;
         memberFreeDelivery?: boolean;
         memberDeliveryCharge?: number | null;
+        nonMemberDeliveryCharge?: number | null;
       }
     >
   >({});
@@ -324,11 +325,13 @@ export function CheckoutForm({ savedAddresses, addressesError: _addressesError, 
       const prod = item.product as typeof item.product & {
         memberFreeDelivery?: boolean | null;
         memberDeliveryCharge?: number | null;
+        nonMemberDeliveryCharge?: number | null;
       };
       const mode = resolveProductMemberDeliveryMode(
         {
           memberFreeDelivery: prod.memberFreeDelivery,
           memberDeliveryCharge: prod.memberDeliveryCharge,
+          nonMemberDeliveryCharge: prod.nonMemberDeliveryCharge,
         },
         effectiveMember
       );
@@ -338,27 +341,30 @@ export function CheckoutForm({ savedAddresses, addressesError: _addressesError, 
     return hasUncoveredLarge || hasLargeItemsState;
   }, [items, effectiveMember, hasLargeItemsState]);
 
-  const hasMemberFixedDelivery = useMemo(() => {
-    if (!effectiveMember) return false;
+  const hasFixedDeliveryOverride = useMemo(() => {
     return items.some((item) => {
       const prod = item.product as typeof item.product & {
         memberFreeDelivery?: boolean | null;
         memberDeliveryCharge?: number | null;
+        nonMemberDeliveryCharge?: number | null;
       };
       const mode = resolveProductMemberDeliveryMode(
         {
           memberFreeDelivery: prod.memberFreeDelivery,
           memberDeliveryCharge: prod.memberDeliveryCharge,
+          nonMemberDeliveryCharge: prod.nonMemberDeliveryCharge,
         },
-        true
+        effectiveMember
       );
-      return mode.type === "FIXED";
+      // Mirror the server: only a fixed charge above $0 disables the $1200 free-shipping
+      // threshold. A $0 fixed rate is effectively free and must not block it.
+      return mode.type === "FIXED" && mode.fixedUnitCents * item.quantity > 0;
     });
   }, [items, effectiveMember]);
 
   const isStorePickup = fulfillmentType === "STORE_PICKUP";
   const selectedRate = shippingRates.find((r) => r.serviceCode === selectedRateCode) ?? shippingRates[0] ?? null;
-  const freeShipping = !isStorePickup && !cartHasLargeItems && !hasMemberFixedDelivery && (discountedSubtotal >= 1200);
+  const freeShipping = !isStorePickup && !cartHasLargeItems && !hasFixedDeliveryOverride && (discountedSubtotal >= 1200);
   const shippingCost = isStorePickup ? 0 : freeShipping ? 0 : (selectedRate?.price ?? null);
   const membershipAdd = (!isMember && addMembership) ? MEMBERSHIP_PRICE : 0;
   const { total } = checkoutTotals(discountedSubtotal, shippingCost ?? 0, membershipAdd);
@@ -1346,6 +1352,8 @@ export function CheckoutForm({ savedAddresses, addressesError: _addressesError, 
                               ? "Free Delivery (Member Perk)"
                               : bestRate.serviceCode === "MEMBER_FIXED_DELIVERY"
                               ? "Standard Delivery (Member Rate)"
+                              : bestRate.serviceCode === "NON_MEMBER_FIXED_DELIVERY"
+                              ? bestRate.serviceName
                               : "Standard Delivery"}
                           </span>
                           <span className="text-[11px] text-muted-foreground leading-snug">
@@ -1355,6 +1363,8 @@ export function CheckoutForm({ savedAddresses, addressesError: _addressesError, 
                               ? "Exclusive member delivery · Tracked dispatch"
                               : bestRate.serviceCode === "MEMBER_FIXED_DELIVERY"
                               ? "Fixed member delivery fee · Tracked dispatch"
+                              : bestRate.serviceCode === "NON_MEMBER_FIXED_DELIVERY"
+                              ? "Fixed delivery fee · Tracked dispatch"
                               : "5–7 working days • Tracked dispatch"}
                           </span>
                         </span>
